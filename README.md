@@ -2,7 +2,14 @@
 
 Several studies have examined the effectiveness of NIRS for taxonomy, population monitoring and sex classification, among other applications (Chen et. al. 2024) (Chen et. al., 2021) (Vance et. al. 2021). It gives us a unique molecular signature (looking inside the frog not just at its skin). It is also relatively inexpensive and fast, and the tools are small enough to be easily carried while doing fieldwork. In particular, this project will follow the work of Torralvo et.al. in their 2021 paper examining usefulness of NIR techniques to classify preserved specimens (Torralvo et. al. 2021). The goal is to apply ML methods to investigate whether the presence of formaldehyde/alcohol on the specimen significantly affects the model's classification abilities.
 
-# References
+## Methods
+- Savitzky-Golay algorithm
+- Fourier Transform
+- PCA
+- Fisher's LDA
+- Leave-one-out cross validation
+
+## References
 - Li-Dunn Chen et al. “Enhancing predictive performance for spectroscopic studies in
 wildlife science through a multi-model approach: A case study for species classification
 of live amphibians”. In: PLoS computational biology 20.2 (2024), e1011876.
