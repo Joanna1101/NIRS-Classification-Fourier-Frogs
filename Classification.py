@@ -29,15 +29,18 @@ def LOOCV(stuff):
 ###################################################################################################
 def experiments():
     """
-    Tests the following method:
-    S-G + Fourier + PCA + FLDA
-    With two runs: wet vs dry imagery
-    """
-    # Run this to download the data.
-    # data = getData("Readings_Test1_raw_data.csv", "https://cn.dataone.org/cn/v2/resolve/KTorralvo.22.3")
-    data = pd.read_csv("Readings_Test1_raw_data.csv", sep=";")
-    X, y, posMap, speciesMap = preprocess(data)
+    Tests Fisher's LDA classification, using Savitsky Golay and PCA for preprocessing.
 
+    
+    Run this to get the data the first time:
+    getData("Readings_Test1_raw_data.csv", "https://cn.dataone.org/cn/v2/resolve/KTorralvo.22.3") 
+    """
+    data = pd.read_csv("Readings_Test1_raw_data.csv", sep=";")
+    wet_frogs, y_wet, dry_frogs, y_dry, posMap, speciesMap = preprocess(data)
+
+    print("=========================================================================")
+    print("|                             Classiying                                |")
+    print("=========================================================================")
     # Train/Test/Val 70/15/15
     
     # Wet Belly

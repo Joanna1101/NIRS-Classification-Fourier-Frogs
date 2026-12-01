@@ -6,6 +6,7 @@ import pandas as pd
 import requests
 import scipy
 from scipy.signal import savgol_filter
+from scipy.optimize import curve_fit
 
 
 ## Data Acquisition ###############################################################################
@@ -25,7 +26,7 @@ def getData(filename, url):
 
 ## PCA ############################################################################################
 ###################################################################################################
-def PCA(frog, numPCs):
+def PCA(frogs):
     """
     Performs PC transform
     Inputs:  image..........(np.ndarray) one sample
@@ -35,27 +36,21 @@ def PCA(frog, numPCs):
              pcs...........(np.array) (200, num) principal components
              var...........(list) variance for each component
              var_ratios....(list) percentage variance explained for each component
-    """
-    H, W, B = frog.shape
-    X = frog.reshape(-1, B)                 
-    X = X - X.mean(axis = 0)                  # average each band
-    C = np.cov(X, rowvar = False)             # cols are variables
+    """                
+    X = frogs - frogs.mean(axis = 0)                  
+    C = np.cov(X, rowvar = False)            
     var, pcs = scipy.linalg.eigh(C)           # C is Hermitian! Yay!
     
     # sort and take largest
     idx = np.argsort(var)[::-1]               # largest eigenvalues first (argsort puts smallest first)
     var_ratios = var/var.sum()
-    var_ratios = var_ratios[idx][:numPCs]
-    var = var[idx][:numPCs]
-    pcs = pcs[:, idx][:, :numPCs]
+    var_ratios = var_ratios[idx]
+    var = var[idx]
+    pcs = pcs[:, idx]
     
     proj_data = X@pcs                         # row: one pixel, num PC coefficients
     
-    # Reshape to image format
-    proj_data = proj_data.reshape(H, W, numPCs)
-    proj_data1 = proj_data[:, :, 0] # first PC
-    
-    return proj_data, proj_data1, pcs, var, var_ratios
+    return proj_data, pcs, var, var_ratios
 
 
 ## PCA HELPERS ####################################################################################
@@ -63,48 +58,64 @@ def PCA(frog, numPCs):
 def testKs(frogs, name):
     """
     Performs dimensionality reduction via PCA
-    Inputs:  frogs.....(np.array)
-             name......(string) wet vs dry
-    Outputs: bestK.....(int) the K that explained most variance
+    Inputs:  frogs........(np.array)
+             name.........(string) wet vs dry
+    Outputs: leapfrogs....(np.array) data projected using optimal number of PCs
              figure showing pcs vs variance explained
     """
-    Ks = np.arange(3, 14, 1)
-    varExplained = []
+    proj_data, pcs, var, var_ratios = PCA(frogs)
+    varTot = np.cumsum(var_ratios)   
     
-    # for each K taking average across all imgs of total variance explained
-    for K in Ks:
-        varExplainedTotals = []
-        for frog in frogs:
-            proj_data, pcs, var, var_ratios = PCA(frog, K)
-            varTot = np.cumsum(var_ratios)[-1]
-            varExplainedTotals.append(varTot)
-        avgtot = np.mean(varExplainedTotals)
-        varExplained.append(avgtot)
+    sweetspot = 0
+    saltyspot = 0
+    for i in range(1, len(varTot)):
+        if varTot[i] >= 0.99:
+            saltyspot = i+1
+            break
+    for i in range(1, len(varTot)):
+        if varTot[i] >= 0.999:
+            sweetspot = i+1
+            break
     
-    plt.plot(Ks, varExplained, marker = "o", color = "mediumvioletred")
-    plt.axhline(y = 0.95, linestyle = '--', color = "royalblue", label = "95 %")
-    plt.axhline(y = 0.99, linestyle = '--', color = "royalblue", label = "99 %")
+    plt.semilogx(np.arange(1, len(varTot)+1), varTot, color = "seagreen")
+    plt.axhline(y = 0.95, linestyle = '--', color = "darkgreen", label = "95 %")
+    plt.axhline(y = 0.99, linestyle = '--', color = "darkgreen", label = "99 %")
     plt.xlabel("Number of Principal Components")
-    plt.ylabel("Total Variance Explained")
+    plt.ylabel("Total Between-Frog Variance Explained")
     plt.legend()
-    plt.title(f"{name} Samples had {varExplained[-1]:.5f} variance explained using {Ks[-1]} PCs.")
-    plt.savefig(f"testNumPCs_{name}.png")
+    plt.gca().set_facecolor("honeydew")
+    plt.gcf().set_facecolor("honeydew")
+    plt.title(f"{name} Samples had 99.9% variance explained using {sweetspot} PCs.")
+    plt.savefig(f"testNumPCs_widerange_{name}.png")
+    plt.close()
     
-    # This is dumb
-    bestK = 0
-    for i in range(len(Ks)):
-        if varExplained[i] >= 0.999:
-            bestK = Ks[i]
-            break 
+    zoom = varTot[sweetspot-50:sweetspot+10]
+    plt.plot(np.arange(sweetspot-50, sweetspot+10), zoom, color = "seagreen")
+    plt.axhline(y = 0.95, linestyle = '--', color = "darkgreen", label = "95 %")
+    plt.axhline(y = 0.99, linestyle = '--', color = "darkgreen", label = "99 %")
+    plt.plot(sweetspot, varTot[sweetspot], marker = 'o', markersize = 5, color = "deeppink", label = f"99.9% from {sweetspot} PCs")
+    plt.plot(saltyspot, varTot[saltyspot], marker = 'o', markersize = 5, color = "orange", label = f"99.0% from {saltyspot} PCs")
+    plt.xlabel("Number of Principal Components")
+    plt.ylabel("Total Between-Frog Variance Explained")
+    plt.legend()
+    plt.gca().set_facecolor("honeydew")
+    plt.gcf().set_facecolor("honeydew")
+    plt.title(f"{name} Samples Area of Convergence")
+    plt.savefig(f"testNumPCs_converge_{name}.png")
+    plt.close()
         
-    return bestK
+    # Returning dim-reduced projected data
+    reducedPCs = pcs[:, :sweetspot]
+    leapfrogs = frogs@reducedPCs
+    
+    return leapfrogs
 
 
 ## DRIVER #########################################################################################
 ###################################################################################################
 def preprocess(data):
     """
-    Inputs:  data....(pandas dataframe) data loaded from csv
+    Inputs:  data..........(pandas dataframe) data loaded from csv
     Outputs: wetPC1s.......(np array) first PC for all wet sample frogs
              y_wet.........(np array) correct species labels for wet frogs
              dryPC1s.......(np array) first PC for all dry sample frogs
@@ -112,10 +123,12 @@ def preprocess(data):
              posMap........(dict) mapping of position to integer
              speciesMap....(dict) mapping of species to integer
     """
-    
+    print("=========================================================================")
+    print("|                           Preprocessing                               |")
+    print("=========================================================================")
     # Map position column and species column to int
-    posCodes, posLabels = pd.factorize(data["position"])[0]
-    speciesCodes, speciesLabels = pd.factorize(data["species"])[0]
+    posCodes, posLabels = pd.factorize(data["position"])
+    speciesCodes, speciesLabels = pd.factorize(data["species"])
     data["position"] = posCodes
     data["species"] = speciesCodes
     
@@ -127,20 +140,11 @@ def preprocess(data):
     print("Species Labels")
     print(speciesMap)
     
-    # how many bands do we have???
-    bandcols = []
-
-    for col in data.columns:
-        if isinstance(col, float):
-            bandcols.append(col)
-
-    print(f"Data has {len(bandcols)} spectral bands.")
-    
     # make wet dry column a 0/1
     data["manipulation"] = data["manipulation"].map({"dry": 0, "wet": 1}).astype(int)
     
     # get rid of filename and location columns
-    data = data.drop(columns = ["site", "sample", "FileName"])
+    data = data.drop(columns = ["Unnamed: 0", "site", "sample", "FileName"])
     
     # Separate data from label
     y = data["species"].to_numpy()
@@ -149,28 +153,26 @@ def preprocess(data):
     # Separate wet and dry
     wet = data["manipulation"] == 1
     dry = data["manipulation"] == 0
-    X_wet = data.loc[wet].drop(columns=["species", "position", "manipulation"]).to_numpy()
-    X_dry = data.loc[dry].drop(columns=["species", "position", "manipulation"]).to_numpy()
+    X_wet_string = data.loc[wet].drop(columns=["species", "position", "manipulation"])
+    X_dry_string = data.loc[dry].drop(columns=["species", "position", "manipulation"])
     y_wet = data.loc[wet, "species"].to_numpy()
-    y_dry = data.loc[dry, "species"].to_numpy()        
+    y_dry = data.loc[dry, "species"].to_numpy()      
+    
+    # I love datatypes yaaaaaaaaaayyyyyyy
+    X_wet = X_wet_string.replace(',', '', regex = True).astype(float).to_numpy()
+    X_dry = X_dry_string.replace(',', '', regex = True).astype(float).to_numpy()
+            
+    print(f"Data has {len(X_wet)} spectral features.")
     
     # Savitsky-Golay
+    print("Applying Savitsky-Golay Filter")
     smooth_wet = savgol_filter(X_wet, 33, 3, deriv = 1)
     smooth_dry = savgol_filter(X_dry, 33, 2, deriv = 1)    
     
     # PCA
-    wetK = testKs(smooth_wet, "wet")
-    dryK = testKs(smooth_dry, "dry")
-    
-    wetPC1s = []
-    dryPC1s = []
-    
-    for wet_frog in X_wet:
-        proj_data, proj_data1, pcs, var, var_ratios = PCA(wet_frog, wetK)
-        wetPC1s.append(proj_data1)
-        
-    for dry_frog in X_dry:
-        proj_data, proj_data1, pcs, var, var_ratios = PCA(dry_frog, dryK)
-        dryPC1s.append(proj_data1) 
-    
-    return wetPC1s, y_wet, dryPC1s, y_dry, posMap, speciesMap
+    # Data has shape (89, 178). Want to find PCs that explain between-frog variation.
+    print("Testing optimal number of Principal Components")
+    wet_frogs = testKs(smooth_wet, "Wet")
+    dry_frogs = testKs(smooth_dry, "Dry")
+
+    return wet_frogs, y_wet, dry_frogs, y_dry, posMap, speciesMap
