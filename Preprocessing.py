@@ -54,8 +54,6 @@ def PCA(frogs):
     return proj_data, pcs, var, var_ratios
 
 
-## PCA HELPERS ##############################################################################################
-#############################################################################################################
 def testKs(frogs, name):
     """
     Performs dimensionality reduction via PCA
@@ -67,16 +65,19 @@ def testKs(frogs, name):
     proj_data, pcs, var, var_ratios = PCA(frogs)
     varTot = np.cumsum(var_ratios)   
     
-    print("Variances")
+    print("\nVariances")
+    print("_____________________________")
+    print("K = 5 gives 0.998425597590031")
     sweetspot = 7
     saltyspot = 6
     for i in range(0, 8):
-        print(varTot[i])
+        print(f"K = {i} gives {varTot[i]}")
         if varTot[i] > 0.999:
             sweetspot = i
             saltyspot = i-1
             break
-    
+    print("_____________________________")
+
     plt.semilogx(np.arange(1, len(varTot)+1), varTot, color = "seagreen")
     plt.axhline(y = 0.95, linestyle = '--', color = "darkgreen", label = "95 %")
     plt.axhline(y = 0.99, linestyle = '--', color = "darkgreen", label = "99 %")
@@ -92,7 +93,7 @@ def testKs(frogs, name):
     plt.close()
         
     # Returning dim-reduced projected data
-    print(f"Keeping {sweetspot} PCs for {name} samples")
+    # print(f"Keeping {sweetspot} PCs for {name} samples")
     reducedPCs = pcs[:, :sweetspot]
     leapfrogs = frogs@reducedPCs
     
@@ -179,7 +180,7 @@ def preprocess(data):
     speciesMap = dict(enumerate(speciesLabels))
     print("Position Labels:")
     print(posMap)
-    print("Species Labels")
+    print("Species Labels:")
     print(speciesMap)
     
     # make wet dry column a 0/1
@@ -194,23 +195,21 @@ def preprocess(data):
     X_dry = data.loc[dry][spectral_cols].apply(lambda col: col.map(begoneCommas)).to_numpy() 
     
     # Savitsky-Golay
-    # smooth_wet = savgol_filter(X_wet, 33, 2, deriv = 1)
-    # smooth_dry = savgol_filter(X_dry, 33, 2, deriv = 1)  
-    
-    # print(f"Smooth Wet Froggy:\n {smooth_wet[0]}")
-    # print(f"Smooth Dry Froggy:\n {smooth_dry[0]}")
+    smooth_wet = savgol_filter(X_wet, window_length = 9, polyorder = 2, deriv = 1)
+    smooth_dry = savgol_filter(X_dry, window_length = 5, polyorder = 2, deriv = 1)  
     
     y_wet = data.loc[wet, "species"].to_numpy()
     y_dry = data.loc[dry, "species"].to_numpy() 
     
     # Test K's here for PCA. Looks like 7 is plenty.
-    wet_proj = testKs(X_wet, "Wet")
-    dry_proj = testKs(X_dry, "Dry")
+    # wet_proj = testKs(smooth_wet, "Smooth Wet")
+    # dry_proj = testKs(smooth_dry, "Smooth Dry")
     
+    # Also need sample and position recorded
     sample_wet = data.loc[wet, "sample"].to_numpy()
     sample_dry = data.loc[dry, "sample"].to_numpy()
     
     position_wet = data.loc[wet, "position"].to_numpy()
     position_dry = data.loc[dry, "position"].to_numpy()
 
-    return X_wet, y_wet, sample_wet, position_wet, X_dry, y_dry, sample_dry, position_dry, posMap, speciesMap
+    return smooth_wet, y_wet, sample_wet, position_wet, smooth_dry, y_dry, sample_dry, position_dry, posMap, speciesMap
