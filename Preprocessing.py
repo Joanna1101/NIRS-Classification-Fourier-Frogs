@@ -1,16 +1,17 @@
-## IMPORTS ########################################################################################
-###################################################################################################
+## IMPORTS ##################################################################################################
+#############################################################################################################
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import requests
+import re
 import scipy
 from scipy.signal import savgol_filter
 from scipy.optimize import curve_fit
 
 
-## Data Acquisition ###############################################################################
-###################################################################################################
+## Data Acquisition #########################################################################################
+#############################################################################################################
 def getData(filename, url):
     print(f"Downloading {filename}...")
     response = requests.get(url, stream=True)
@@ -24,8 +25,8 @@ def getData(filename, url):
     return data
 
 
-## PCA ############################################################################################
-###################################################################################################
+## PCA ######################################################################################################
+#############################################################################################################
 def PCA(frogs):
     """
     Performs PC transform
@@ -37,8 +38,8 @@ def PCA(frogs):
              var...........(list) variance for each component
              var_ratios....(list) percentage variance explained for each component
     """                
-    X = frogs - frogs.mean(axis = 0)                  
-    C = np.cov(X, rowvar = False)            
+    # X = frogs - frogs.mean(axis = 0)                  
+    C = np.cov(frogs, rowvar = False)            
     var, pcs = scipy.linalg.eigh(C)           # C is Hermitian! Yay!
     
     # sort and take largest
@@ -48,13 +49,13 @@ def PCA(frogs):
     var = var[idx]
     pcs = pcs[:, idx]
     
-    proj_data = X@pcs                         # row: one pixel, num PC coefficients
+    proj_data = frogs@pcs                         # row: one pixel, num PC coefficients
     
     return proj_data, pcs, var, var_ratios
 
 
-## PCA HELPERS ####################################################################################
-###################################################################################################
+## PCA HELPERS ##############################################################################################
+#############################################################################################################
 def testKs(frogs, name):
     """
     Performs dimensionality reduction via PCA
@@ -66,20 +67,21 @@ def testKs(frogs, name):
     proj_data, pcs, var, var_ratios = PCA(frogs)
     varTot = np.cumsum(var_ratios)   
     
-    sweetspot = 0
-    saltyspot = 0
-    for i in range(1, len(varTot)):
-        if varTot[i] >= 0.98:
-            saltyspot = i+1
-            break
-    for i in range(1, len(varTot)):
-        if varTot[i] >= 0.999:
-            sweetspot = i+1
+    print("Variances")
+    sweetspot = 7
+    saltyspot = 6
+    for i in range(0, 8):
+        print(varTot[i])
+        if varTot[i] > 0.999:
+            sweetspot = i
+            saltyspot = i-1
             break
     
     plt.semilogx(np.arange(1, len(varTot)+1), varTot, color = "seagreen")
     plt.axhline(y = 0.95, linestyle = '--', color = "darkgreen", label = "95 %")
     plt.axhline(y = 0.99, linestyle = '--', color = "darkgreen", label = "99 %")
+    plt.plot(sweetspot, varTot[sweetspot], marker = 'o', markersize = 5, color = "deeppink", label = f"{varTot[sweetspot]*100:.2f}% from {sweetspot} PCs")
+    plt.plot(saltyspot, varTot[saltyspot], marker = 'o', markersize = 5, color = "orange", label = f"{varTot[saltyspot]*100:.2f}% from {saltyspot} PCs")
     plt.xlabel("Number of Principal Components")
     plt.ylabel("Total Between-Frog Variance Explained")
     plt.legend()
@@ -88,41 +90,83 @@ def testKs(frogs, name):
     plt.title(f"{name} Samples had 99.9% variance explained using {sweetspot} PCs.")
     plt.savefig(f"testNumPCs_widerange_{name}.png")
     plt.close()
-    
-    zoom = varTot[sweetspot-50:sweetspot+10]
-    plt.plot(np.arange(sweetspot-50, sweetspot+10), zoom, color = "seagreen")
-    plt.axhline(y = 0.98, linestyle = '--', color = "darkgreen", label = "98 %")
-    plt.axhline(y = 0.99, linestyle = '--', color = "darkgreen", label = "99 %")
-    plt.plot(sweetspot, varTot[sweetspot], marker = 'o', markersize = 5, color = "deeppink", label = f"99.9% from {sweetspot} PCs")
-    plt.plot(saltyspot, varTot[saltyspot], marker = 'o', markersize = 5, color = "orange", label = f"98.0% from {saltyspot} PCs")
-    plt.xlabel("Number of Principal Components")
-    plt.ylabel("Total Between-Frog Variance Explained")
-    plt.legend()
-    plt.gca().set_facecolor("honeydew")
-    plt.gcf().set_facecolor("honeydew")
-    plt.title(f"{name} Samples Area of Convergence")
-    plt.savefig(f"testNumPCs_converge_{name}.png")
-    plt.close()
         
     # Returning dim-reduced projected data
-    print(f"Keeping {saltyspot} PCs for {name} samples")
-    reducedPCs = pcs[:, :saltyspot]
+    print(f"Keeping {sweetspot} PCs for {name} samples")
+    reducedPCs = pcs[:, :sweetspot]
     leapfrogs = frogs@reducedPCs
     
     return leapfrogs
 
 
-## DRIVER #########################################################################################
-###################################################################################################
-def clean(data):
+## SPECTRAL AVERAGING #######################################################################################
+#############################################################################################################
+def avg_frog(X, y, positions, groups):
     """
+    Averages dorsal and ventral readings for each individual frog
+    Inputs:  X..............(np array) frogyyy spectra
+             y..............(np array) frog species
+             positions......(np array) dorsal vs ventral
+             groups.........(np array) frog ID's
+    Outputs: avg_spectra....(np array) collapsed spectra
+             avg_labels.....(np array) frog species
+             avg_groups.....(np array) frog IDs
+    """
+    unique_froggies = np.unique(groups)
+    avg_spectra = []
+    avg_labels = []
+    avg_groups = []
+    
+    for forg in unique_froggies:
+        mask = groups == forg
+        spectra = X[mask]
+        labels = y[mask]
+        pos = positions[mask]
+        
+        dorsal = spectra[pos == 0]
+        ventral = spectra[pos == 1]
+        avg_d = dorsal.mean(axis = 0)
+        avg_v = ventral.mean(axis = 0)
+        avg_tot = (avg_d + avg_v)/2
+        
+        avg_spectra.append(avg_tot)
+        avg_labels.append(labels[0])
+        avg_groups.append(forg)
+    
+    return np.array(avg_spectra), np.array(avg_labels), np.array(avg_groups)
+    
+
+
+## DRIVER ###################################################################################################
+#############################################################################################################
+def begoneCommas(spectral_val):
+    if pd.isna(spectral_val):
+        return np.nan
+
+    s = str(spectral_val).strip()
+    s = s.replace(",", "")
+
+    # Keep only digit-based values for this conversion
+    if not re.fullmatch(r"\d+", s):
+        raise ValueError(f"Unexpected spectral value: {spectral_val!r}")
+
+    # Place decimal point after the first digit
+    return float(s[0] + "." + s[1:]) if len(s) > 1 else float(s)
+    
+def preprocess(data):
+    """
+    Cleans data, runs Savitsky-Golay
     Inputs:  data..........(pandas dataframe) data loaded from csv
-             K.............(optional int) specify number of pcs.
-    Outputs: X.............(pandas dataframe) but pretty
-             y.............(np array) class labels
+    Outputs: smooth_wet....(np array) processed wet frog data
+             y_wet.........(np array) wet frog labels
+             smooth_dry....(np array) processed dry frog data
+             y_dry.........(np array) dry frog labels
              posMap........(dict) mapping of position to integer
              speciesMap....(dict) mapping of species to integer
     """
+    print("\n_________________________________________________________________")
+    print("Preprocessing")
+    print("_________________________________________________________________")
     
     # Map position column and species column to int
     posCodes, posLabels = pd.factorize(data["position"])
@@ -141,75 +185,32 @@ def clean(data):
     # make wet dry column a 0/1
     data["manipulation"] = data["manipulation"].map({"dry": 0, "wet": 1}).astype(int)
     
-    # get rid of filename and location columns
-    data = data.drop(columns = ["Unnamed: 0", "site", "sample", "FileName"])
-    
-    return data, posMap, speciesMap
-
-    
-def preprocess(traindata, testdata, K=None):
-    """
-    Inputs:  data..........(pandas dataframe) data loaded from csv
-             K.............(optional int) specify number of pcs.
-    Outputs: wetPC1s.......(np array) first PC for all wet sample frogs
-             y_wet.........(np array) correct species labels for wet frogs
-             dryPC1s.......(np array) first PC for all dry sample frogs
-             y_dry.........(np array) correct species labels for dry frogs
-             posMap........(dict) mapping of position to integer
-             speciesMap....(dict) mapping of species to integer
-    """
     # Separate wet and dry
-    wet = traindata["manipulation"] == 1
-    dry = traindata["manipulation"] == 0
-    X_wet_string = traindata.loc[wet].drop(columns=["species", "position", "manipulation"])
-    X_dry_string = traindata.loc[dry].drop(columns=["species", "position", "manipulation"])
-    y_wet = traindata.loc[wet, "species"].to_numpy()
-    y_dry = traindata.loc[dry, "species"].to_numpy()      
+    wet = data["manipulation"] == 1
+    dry = data["manipulation"] == 0
     
-    # test data
-    wett = testdata["manipulation"] == 1
-    dryt = testdata["manipulation"] == 0
-    X_wet_stringt = testdata.loc[wett].drop(columns=["species", "position", "manipulation"])
-    X_dry_stringt = testdata.loc[dryt].drop(columns=["species", "position", "manipulation"])
-    y_wet_test = testdata.loc[wett, "species"].to_numpy()
-    y_dry_test = testdata.loc[dryt, "species"].to_numpy() 
-    
-    # I love datatypes yaaaaaaaaaayyyyyyy
-    X_wet = X_wet_string.replace(',', '', regex = True).astype(float).to_numpy()
-    X_dry = X_dry_string.replace(',', '', regex = True).astype(float).to_numpy()
-    wet_frogs_test = X_wet_stringt.replace(',', '', regex = True).astype(float).to_numpy()
-    dry_frogs_test = X_dry_stringt.replace(',', '', regex = True).astype(float).to_numpy()
-                   
-    print(f"Data has {X_wet.shape[1]} spectral features.")
+    spectral_cols = data.columns[7:]
+    X_wet = data.loc[wet][spectral_cols].apply(lambda col: col.map(begoneCommas)).to_numpy()
+    X_dry = data.loc[dry][spectral_cols].apply(lambda col: col.map(begoneCommas)).to_numpy() 
     
     # Savitsky-Golay
-    smooth_wet = savgol_filter(X_wet, 33, 3, deriv = 1)
-    smooth_dry = savgol_filter(X_dry, 33, 2, deriv = 1)
-    smooth_wet_test = savgol_filter(wet_frogs_test, 33, 3, deriv = 1)
-    smooth_dry_test = savgol_filter(dry_frogs_test, 33, 2, deriv = 1)     
+    # smooth_wet = savgol_filter(X_wet, 33, 2, deriv = 1)
+    # smooth_dry = savgol_filter(X_dry, 33, 2, deriv = 1)  
     
-    # PCA
-    # Data has shape (89, 178). Want to find PCs that explain between-frog variation.
-    print("Testing optimal number of Principal Components")
+    # print(f"Smooth Wet Froggy:\n {smooth_wet[0]}")
+    # print(f"Smooth Dry Froggy:\n {smooth_dry[0]}")
     
-    if K is not None:
-        # PCA then chop to K
-        wet_proj_data, wet_pcs, wet_var, wet_var_ratios = PCA(smooth_wet)
-        dry_proj_data, dry_pcs, dry_var, dry_var_ratios = PCA(smooth_dry)
-        wet_reducedPCs = wet_pcs[:, :K]
-        dry_reducedPCs = dry_pcs[:, :K]
-        
-        # Training mean
-        wet_mean = X_wet.mean(axis = 0)
-        dry_mean = X_dry.mean(axis = 0)
-        
-        # Project
-        wet_frogs = (smooth_wet-wet_mean)@wet_reducedPCs
-        dry_frogs = (smooth_dry-dry_mean)@dry_reducedPCs
-        wet_frogs_test = (smooth_wet_test-wet_mean)@wet_reducedPCs
-        dry_frogs_test = (smooth_dry_test-dry_mean)@dry_reducedPCs
-    else:
-        wet_frogs = testKs(smooth_wet, "Wet")
-        dry_frogs = testKs(smooth_dry, "Dry")
+    y_wet = data.loc[wet, "species"].to_numpy()
+    y_dry = data.loc[dry, "species"].to_numpy() 
     
-    return wet_frogs, y_wet, dry_frogs, y_dry, wet_frogs_test, y_wet_test, dry_frogs_test, y_dry_test
+    # Test K's here for PCA. Looks like 7 is plenty.
+    wet_proj = testKs(X_wet, "Wet")
+    dry_proj = testKs(X_dry, "Dry")
+    
+    sample_wet = data.loc[wet, "sample"].to_numpy()
+    sample_dry = data.loc[dry, "sample"].to_numpy()
+    
+    position_wet = data.loc[wet, "position"].to_numpy()
+    position_dry = data.loc[dry, "position"].to_numpy()
+
+    return X_wet, y_wet, sample_wet, position_wet, X_dry, y_dry, sample_dry, position_dry, posMap, speciesMap
