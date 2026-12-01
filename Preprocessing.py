@@ -69,7 +69,7 @@ def testKs(frogs, name):
     sweetspot = 0
     saltyspot = 0
     for i in range(1, len(varTot)):
-        if varTot[i] >= 0.99:
+        if varTot[i] >= 0.98:
             saltyspot = i+1
             break
     for i in range(1, len(varTot)):
@@ -91,10 +91,10 @@ def testKs(frogs, name):
     
     zoom = varTot[sweetspot-50:sweetspot+10]
     plt.plot(np.arange(sweetspot-50, sweetspot+10), zoom, color = "seagreen")
-    plt.axhline(y = 0.95, linestyle = '--', color = "darkgreen", label = "95 %")
+    plt.axhline(y = 0.98, linestyle = '--', color = "darkgreen", label = "98 %")
     plt.axhline(y = 0.99, linestyle = '--', color = "darkgreen", label = "99 %")
     plt.plot(sweetspot, varTot[sweetspot], marker = 'o', markersize = 5, color = "deeppink", label = f"99.9% from {sweetspot} PCs")
-    plt.plot(saltyspot, varTot[saltyspot], marker = 'o', markersize = 5, color = "orange", label = f"99.0% from {saltyspot} PCs")
+    plt.plot(saltyspot, varTot[saltyspot], marker = 'o', markersize = 5, color = "orange", label = f"98.0% from {saltyspot} PCs")
     plt.xlabel("Number of Principal Components")
     plt.ylabel("Total Between-Frog Variance Explained")
     plt.legend()
@@ -105,7 +105,8 @@ def testKs(frogs, name):
     plt.close()
         
     # Returning dim-reduced projected data
-    reducedPCs = pcs[:, :sweetspot]
+    print(f"Keeping {saltyspot} PCs for {name} samples")
+    reducedPCs = pcs[:, :saltyspot]
     leapfrogs = frogs@reducedPCs
     
     return leapfrogs
@@ -113,19 +114,16 @@ def testKs(frogs, name):
 
 ## DRIVER #########################################################################################
 ###################################################################################################
-def preprocess(data):
+def clean(data):
     """
     Inputs:  data..........(pandas dataframe) data loaded from csv
-    Outputs: wetPC1s.......(np array) first PC for all wet sample frogs
-             y_wet.........(np array) correct species labels for wet frogs
-             dryPC1s.......(np array) first PC for all dry sample frogs
-             y_dry.........(np array) correct species labels for dry frogs
+             K.............(optional int) specify number of pcs.
+    Outputs: X.............(pandas dataframe) but pretty
+             y.............(np array) class labels
              posMap........(dict) mapping of position to integer
              speciesMap....(dict) mapping of species to integer
     """
-    print("=========================================================================")
-    print("|                           Preprocessing                               |")
-    print("=========================================================================")
+    
     # Map position column and species column to int
     posCodes, posLabels = pd.factorize(data["position"])
     speciesCodes, speciesLabels = pd.factorize(data["species"])
@@ -146,33 +144,72 @@ def preprocess(data):
     # get rid of filename and location columns
     data = data.drop(columns = ["Unnamed: 0", "site", "sample", "FileName"])
     
-    # Separate data from label
-    y = data["species"].to_numpy()
-    X = data.drop(columns=["species"]).to_numpy()
+    return data, posMap, speciesMap
+
     
+def preprocess(traindata, testdata, K=None):
+    """
+    Inputs:  data..........(pandas dataframe) data loaded from csv
+             K.............(optional int) specify number of pcs.
+    Outputs: wetPC1s.......(np array) first PC for all wet sample frogs
+             y_wet.........(np array) correct species labels for wet frogs
+             dryPC1s.......(np array) first PC for all dry sample frogs
+             y_dry.........(np array) correct species labels for dry frogs
+             posMap........(dict) mapping of position to integer
+             speciesMap....(dict) mapping of species to integer
+    """
     # Separate wet and dry
-    wet = data["manipulation"] == 1
-    dry = data["manipulation"] == 0
-    X_wet_string = data.loc[wet].drop(columns=["species", "position", "manipulation"])
-    X_dry_string = data.loc[dry].drop(columns=["species", "position", "manipulation"])
-    y_wet = data.loc[wet, "species"].to_numpy()
-    y_dry = data.loc[dry, "species"].to_numpy()      
+    wet = traindata["manipulation"] == 1
+    dry = traindata["manipulation"] == 0
+    X_wet_string = traindata.loc[wet].drop(columns=["species", "position", "manipulation"])
+    X_dry_string = traindata.loc[dry].drop(columns=["species", "position", "manipulation"])
+    y_wet = traindata.loc[wet, "species"].to_numpy()
+    y_dry = traindata.loc[dry, "species"].to_numpy()      
+    
+    # test data
+    wett = testdata["manipulation"] == 1
+    dryt = testdata["manipulation"] == 0
+    X_wet_stringt = testdata.loc[wett].drop(columns=["species", "position", "manipulation"])
+    X_dry_stringt = testdata.loc[dryt].drop(columns=["species", "position", "manipulation"])
+    y_wet_test = testdata.loc[wett, "species"].to_numpy()
+    y_dry_test = testdata.loc[dryt, "species"].to_numpy() 
     
     # I love datatypes yaaaaaaaaaayyyyyyy
     X_wet = X_wet_string.replace(',', '', regex = True).astype(float).to_numpy()
     X_dry = X_dry_string.replace(',', '', regex = True).astype(float).to_numpy()
-            
-    print(f"Data has {len(X_wet)} spectral features.")
+    wet_frogs_test = X_wet_stringt.replace(',', '', regex = True).astype(float).to_numpy()
+    dry_frogs_test = X_dry_stringt.replace(',', '', regex = True).astype(float).to_numpy()
+                   
+    print(f"Data has {X_wet.shape[1]} spectral features.")
     
     # Savitsky-Golay
-    print("Applying Savitsky-Golay Filter")
     smooth_wet = savgol_filter(X_wet, 33, 3, deriv = 1)
-    smooth_dry = savgol_filter(X_dry, 33, 2, deriv = 1)    
+    smooth_dry = savgol_filter(X_dry, 33, 2, deriv = 1)
+    smooth_wet_test = savgol_filter(wet_frogs_test, 33, 3, deriv = 1)
+    smooth_dry_test = savgol_filter(dry_frogs_test, 33, 2, deriv = 1)     
     
     # PCA
     # Data has shape (89, 178). Want to find PCs that explain between-frog variation.
     print("Testing optimal number of Principal Components")
-    wet_frogs = testKs(smooth_wet, "Wet")
-    dry_frogs = testKs(smooth_dry, "Dry")
-
-    return wet_frogs, y_wet, dry_frogs, y_dry, posMap, speciesMap
+    
+    if K is not None:
+        # PCA then chop to K
+        wet_proj_data, wet_pcs, wet_var, wet_var_ratios = PCA(smooth_wet)
+        dry_proj_data, dry_pcs, dry_var, dry_var_ratios = PCA(smooth_dry)
+        wet_reducedPCs = wet_pcs[:, :K]
+        dry_reducedPCs = dry_pcs[:, :K]
+        
+        # Training mean
+        wet_mean = X_wet.mean(axis = 0)
+        dry_mean = X_dry.mean(axis = 0)
+        
+        # Project
+        wet_frogs = (smooth_wet-wet_mean)@wet_reducedPCs
+        dry_frogs = (smooth_dry-dry_mean)@dry_reducedPCs
+        wet_frogs_test = (smooth_wet_test-wet_mean)@wet_reducedPCs
+        dry_frogs_test = (smooth_dry_test-dry_mean)@dry_reducedPCs
+    else:
+        wet_frogs = testKs(smooth_wet, "Wet")
+        dry_frogs = testKs(smooth_dry, "Dry")
+    
+    return wet_frogs, y_wet, dry_frogs, y_dry, wet_frogs_test, y_wet_test, dry_frogs_test, y_dry_test
